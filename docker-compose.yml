@@ -1,0 +1,16 @@
+services:
+  enterprise-rag:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - RAG_ENCODER_BACKEND=${RAG_ENCODER_BACKEND:-tfidf}
+      - RAG_GENERATOR_BACKEND=${RAG_GENERATOR_BACKEND:-template}
+      - RAG_RERANKER_BACKEND=${RAG_RERANKER_BACKEND:-lexical}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    volumes:
+      - rag-index:/app/.index
+
+volumes:
+  rag-index:

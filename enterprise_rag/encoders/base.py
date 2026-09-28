@@ -1,0 +1,35 @@
+"""Encoder interface.
+
+The article's framing: "Encoder choice is critical" and "MTEB won't
+predict domain performance" — score your own gold set. We make the
+encoder a swappable adapter so that decision is a config change, not a
+rewrite, and so a domain-specific MTEB-style eval (see eval/retrieval_eval.py)
+can be run against any backend.
+"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+
+import numpy as np
+
+
+class BaseEncoder(ABC):
+    name: str = "base"
+    dim: int = 0
+
+    @abstractmethod
+    def fit(self, corpus: list[str]) -> None:
+        """Fit any corpus-dependent state (vocabulary, projection, ...).
+
+        No-op for API-backed encoders; required for local TF-IDF/SVD.
+        """
+
+    @abstractmethod
+    def encode(self, texts: list[str]) -> np.ndarray:
+        """Return an (n, dim) L2-normalized float32 matrix."""
+
+    @staticmethod
+    def _normalize(matrix: np.ndarray) -> np.ndarray:
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        return (matrix / norms).astype(np.float32)

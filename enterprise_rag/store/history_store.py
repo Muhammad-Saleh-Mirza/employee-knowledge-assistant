@@ -1,0 +1,69 @@
+"""Chat history store — a small SQLite table standing in for a
+relational/NoSQL store, kept separate from the vector index per the
+article's storage-separation guidance. Also backs the GDPR
+user-to-chunk / user-to-conversation mapping used by `compliance.py`.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+
+class HistoryStore:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS turns (
+                trace_id TEXT PRIMARY KEY,
+                user_id TEXT,
+                tenant_id TEXT,
+                query TEXT,
+                answer TEXT,
+                metadata TEXT,
+                created_at REAL
+            )
+            """
+        )
+        self._conn.commit()
+
+    def add_turn(
+        self, trace_id: str, user_id: str, tenant_id: str, query: str, answer: str, metadata: dict[str, Any]
+    ) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO turns VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (trace_id, user_id, tenant_id, query, answer, json.dumps(metadata), time.time()),
+        )
+        self._conn.commit()
+
+    def history_for_user(self, user_id: str, limit: int = 5) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT trace_id, query, answer, created_at FROM turns "
+            "WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+        return [
+            {"trace_id": r[0], "query": r[1], "answer": r[2], "created_at": r[3]}
+            for r in reversed(rows)
+        ]
+
+    def erase_user(self, user_id: str) -> int:
+        """GDPR Article 17 (right to erasure) support for the history table."""
+        cur = self._conn.execute("DELETE FROM turns WHERE user_id = ?", (user_id,))
+        self._conn.commit()
+        return cur.rowcount
+
+    def export_user(self, user_id: str) -> list[dict[str, Any]]:
+        """GDPR Article 20 (data portability) support."""
+        rows = self._conn.execute(
+            "SELECT trace_id, query, answer, metadata, created_at FROM turns WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
+        return [
+            {"trace_id": r[0], "query": r[1], "answer": r[2], "metadata": json.loads(r[3]), "created_at": r[4]}
+            for r in rows
+        ]

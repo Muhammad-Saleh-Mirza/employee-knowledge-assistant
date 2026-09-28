@@ -1,0 +1,15 @@
+[project]
+name = "enterprise-rag"
+version = "1.0.0"
+description = "Reference implementation of an enterprise RAG architecture: auth, guardrails, hybrid retrieval, reranking, generation, observability and compliance."
+requires-python = ">=3.11"
+readme = "README.md"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

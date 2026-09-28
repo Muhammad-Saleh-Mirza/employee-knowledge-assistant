@@ -1,0 +1,19 @@
+fastapi>=0.141,<1.0
+uvicorn[standard]>=0.54,<1.0
+pydantic>=2.13,<3.0
+python-dotenv>=1.2,<2.0
+numpy>=2.0,<3.0
+scikit-learn>=1.9,<2.0
+rank-bm25>=0.2,<0.3
+
+# Optional API-backed backends (encoders/generators). Not required for the
+# default fully-offline configuration (RAG_ENCODER_BACKEND=tfidf,
+# RAG_GENERATOR_BACKEND=template), but installed by default so you can flip
+# RAG_GENERATOR_BACKEND=anthropic|openai on with just an env var.
+anthropic>=1.8,<2.0
+openai>=3.0,<4.0
+
+# Uncomment for the production-grade dense encoder / cross-encoder reranker.
+# Not installed by default: they pull in torch and, on first use, download
+# model weights from huggingface.co.
+# sentence-transformers>=3.0

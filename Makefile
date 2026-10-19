@@ -14,7 +14,7 @@ run:
 	. .venv/bin/activate && uvicorn enterprise_rag.api.main:app --reload --port 8000
 
 docker-build:
-	docker build -t enterprise-rag .
+	docker build -t employee-knowledge-assistant .
 
 docker-run:
-	docker run -p 8000:8000 enterprise-rag
+	docker run -p 8000:8000 employee-knowledge-assistant

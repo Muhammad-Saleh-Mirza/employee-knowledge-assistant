@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from enterprise_rag.config import SETTINGS
 from enterprise_rag.ingestion.chunking import paragraph_chunk
 from enterprise_rag.types import Document
 
@@ -51,3 +52,21 @@ def test_no_chunk_is_empty():
     text = "# T\n\n\n\n## S\n\n\n\nReal content."
     chunks = paragraph_chunk(_doc(text))
     assert all(c.text.strip() for c in chunks)
+
+
+def test_unpunctuated_text_is_split_at_word_boundaries():
+    words = [f"word{i}" for i in range(40000)]  # ~300k characters, no punctuation
+    text = "# T\n\n## S\n\n" + " ".join(words)
+    chunks = paragraph_chunk(_doc(text))
+    limit = SETTINGS.chunking.max_chunk_chars
+    assert len(chunks) > 1
+    assert all(len(c.text) <= limit for c in chunks)
+    assert " ".join(c.text for c in chunks).split() == words
+
+
+def test_single_token_longer_than_limit_is_hard_cut():
+    limit = SETTINGS.chunking.max_chunk_chars
+    token = "x" * (limit * 3 + 17)
+    chunks = paragraph_chunk(_doc(f"# T\n\n## S\n\n{token}"))
+    assert all(len(c.text) <= limit for c in chunks)
+    assert "".join(c.text for c in chunks) == token

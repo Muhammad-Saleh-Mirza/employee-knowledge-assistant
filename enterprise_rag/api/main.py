@@ -50,7 +50,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="Enterprise RAG",
+    title="Employee Knowledge Assistant",
     description="Reference implementation of an enterprise RAG architecture: auth, guardrails, "
     "hybrid retrieval, reranking, generation, observability and compliance.",
     version="1.0.0",
@@ -139,9 +139,14 @@ async def query_stream(
     from ..rewriter import rewrite_query
 
     rewrite = rewrite_query(guard.redacted_text or payload.query)
-    retrieved = await system.pipeline.retrieve_all(rewrite.rewritten_query, rewrite.subqueries, identity)
+    from ..retrieval.spellcheck import correct_query
+
+    vocab = system.retriever.sparse_index.vocabulary(identity.tenant_id)
+    search_query = correct_query(rewrite.rewritten_query, vocab)[0]
+    subqueries = [correct_query(sq, vocab)[0] for sq in rewrite.subqueries]
+    retrieved = await system.pipeline.retrieve_all(search_query, subqueries, identity)
     reranked = system.pipeline.reranker.rerank(
-        rewrite.rewritten_query, retrieved, top_n=SETTINGS.retrieval.max_context_chunks
+        search_query, retrieved, top_n=SETTINGS.retrieval.max_context_chunks
     )
 
     # Same grounding gate as the non-streaming path (pipeline.py): don't
@@ -154,7 +159,7 @@ async def query_stream(
     tenant_stopwords = frozenset({identity.tenant_id.lower()})
     gate_verdicts = (
         score_chunk_relevance(
-            rewrite.rewritten_query, reranked, ratio_threshold=0.12, min_overlap=2, extra_stopwords=tenant_stopwords
+            search_query, reranked, ratio_threshold=0.12, min_overlap=2, extra_stopwords=tenant_stopwords
         )
         if reranked
         else []
@@ -168,7 +173,7 @@ async def query_stream(
         return StreamingResponse(not_found(), media_type="text/plain")
 
     context_blocks = [sc.chunk.parent_window or sc.chunk.text for sc in relevant]
-    prompt = build_prompt(rewrite.rewritten_query, context_blocks)
+    prompt = build_prompt(search_query, context_blocks)
 
     async def token_stream():
         for token in system.pipeline.generator.stream(prompt):

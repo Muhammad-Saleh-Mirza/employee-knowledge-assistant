@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Callable
 
 from rank_bm25 import BM25Okapi
@@ -19,11 +20,19 @@ class SparseIndex:
     def __init__(self) -> None:
         self._chunks: list[Chunk] = []
         self._bm25: BM25Okapi | None = None
+        self._vocab_by_tenant: dict[str, Counter] = {}
 
     def build(self, chunks: list[Chunk]) -> None:
         self._chunks = list(chunks)
         corpus = [tokenize(c.embedding_text) for c in self._chunks]
         self._bm25 = BM25Okapi(corpus) if corpus else None
+        self._vocab_by_tenant = {}
+        for chunk, tokens in zip(self._chunks, corpus):
+            self._vocab_by_tenant.setdefault(chunk.tenant_id, Counter()).update(tokens)
+
+    def vocabulary(self, tenant_id: str) -> Counter:
+        """Term frequencies for one tenant's chunks (used for spell correction)."""
+        return self._vocab_by_tenant.get(tenant_id, Counter())
 
     def add(self, chunks: list[Chunk]) -> None:
         """Rebuild with the new chunks appended. BM25Okapi has no incremental

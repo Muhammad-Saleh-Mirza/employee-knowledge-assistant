@@ -1,4 +1,8 @@
-# Enterprise RAG
+# Employee Knowledge Assistant
+
+Ask questions about internal company documents (HR policy, security policy, engineering
+runbooks, product FAQs) and get cited answers that never cross company boundaries. The sample
+data is synthetic, for two fictional companies, Acme and Globex.
 
 A working, tested, end-to-end implementation of an **enterprise-grade Retrieval-Augmented
 Generation architecture**: authentication, input/output guardrails, query rewriting, hybrid
@@ -19,7 +23,7 @@ transformer encoder, or a production vector database is a one-line config change
 rewrite.
 
 ```
-git clone <this-repo> && cd enterprise-rag
+git clone <this-repo> && cd employee-knowledge-assistant
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn enterprise_rag.api.main:app --reload
@@ -129,7 +133,7 @@ Other endpoints: `POST /v1/query/stream` (SSE-style token streaming), `POST /v1/
 ### Docker
 
 ```bash
-docker build -t enterprise-rag . && docker run -p 8000:8000 enterprise-rag
+docker build -t employee-knowledge-assistant . && docker run -p 8000:8000 employee-knowledge-assistant
 ```
 
 ## Configuration — swap any backend with one env var

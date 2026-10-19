@@ -31,6 +31,9 @@ class HistoryStore:
         )
         self._conn.commit()
 
+    def close(self) -> None:
+        self._conn.close()
+
     def add_turn(
         self, trace_id: str, user_id: str, tenant_id: str, query: str, answer: str, metadata: dict[str, Any]
     ) -> None:

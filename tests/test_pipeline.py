@@ -63,3 +63,34 @@ async def test_use_cache_false_bypasses_cache(seeded_system: tuple[System, dict[
     q = "How many days of PTO do employees get?"
     r1 = await system.pipeline.answer(q, identity, use_cache=False)
     assert r1.trace_id  # ran the full pipeline rather than hitting an empty cache
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "typo_query",
+    [
+        "How many days of PTO do employes get?",
+        "How many vacatoin days of PTO do employees get?",
+    ],
+)
+async def test_pipeline_tolerates_misspelled_query_terms(
+    seeded_system: tuple[System, dict[str, str]], typo_query: str
+):
+    system, api_keys = seeded_system
+    identity = system.authenticator.authenticate(api_keys["acme"])
+    response = await system.pipeline.answer(typo_query, identity, use_cache=False)
+
+    assert "20 days" in response.answer
+    assert response.rewritten_query is not None  # surfaces the corrected query
+
+
+@pytest.mark.asyncio
+async def test_spellcheck_does_not_force_out_of_corpus_words_onto_the_corpus(
+    seeded_system: tuple[System, dict[str, str]],
+):
+    system, api_keys = seeded_system
+    identity = system.authenticator.authenticate(api_keys["acme"])
+    response = await system.pipeline.answer("What is the capital of France?", identity, use_cache=False)
+
+    assert response.rewritten_query is None
+    assert response.citations == []

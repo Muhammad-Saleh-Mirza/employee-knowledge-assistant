@@ -55,6 +55,30 @@ def _split_paragraphs(body: str) -> list[str]:
     return paragraphs or [body.strip()]
 
 
+def _split_oversized(text: str, hard_max: int) -> list[str]:
+    """Split text with no usable sentence punctuation (common in PDF/OCR
+    extractions) at word boundaries so every piece is <= `hard_max` chars.
+    A single token longer than `hard_max` (a base64 blob, a long URL) is
+    hard-cut by characters, since there is no boundary to respect.
+    """
+    pieces: list[str] = []
+    current = ""
+    for word in text.split():
+        if len(word) > hard_max:
+            if current:
+                pieces.append(current)
+                current = ""
+            pieces.extend(word[i : i + hard_max] for i in range(0, len(word), hard_max))
+        elif current and len(current) + len(word) + 1 > hard_max:
+            pieces.append(current)
+            current = word
+        else:
+            current = f"{current} {word}".strip()
+    if current:
+        pieces.append(current)
+    return pieces
+
+
 def _pack_paragraphs(paragraphs: list[str], target: int, hard_max: int) -> list[str]:
     """Greedily pack whole paragraphs up to `target` chars; split any single
     paragraph that alone exceeds `hard_max` on sentence boundaries so no
@@ -67,7 +91,12 @@ def _pack_paragraphs(paragraphs: list[str], target: int, hard_max: int) -> list[
             if buffer:
                 chunks.append(buffer)
                 buffer = ""
-            sentences = _SENTENCE_SPLIT_RE.split(para)
+            sentences = []
+            for sent in _SENTENCE_SPLIT_RE.split(para):
+                if len(sent) > hard_max:
+                    sentences.extend(_split_oversized(sent, hard_max))
+                else:
+                    sentences.append(sent)
             sbuf = ""
             for sent in sentences:
                 if sbuf and len(sbuf) + len(sent) + 1 > hard_max:

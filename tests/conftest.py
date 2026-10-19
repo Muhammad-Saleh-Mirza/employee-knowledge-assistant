@@ -16,6 +16,8 @@ def system() -> System:
         shutil.rmtree(TEST_INDEX_DIR)
     sys_ = build_system(index_dir=TEST_INDEX_DIR)
     yield sys_
+    # SQLite keeps history.db open; Windows can't delete it until it's closed.
+    sys_.history_store.close()
     shutil.rmtree(TEST_INDEX_DIR, ignore_errors=True)
 
 

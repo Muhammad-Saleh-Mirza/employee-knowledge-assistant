@@ -31,6 +31,7 @@ from .observability.evaluators import ChunkVerdict, EvaluatorSuite, score_chunk_
 from .observability.tracing import TRACER
 from .retrieval.reranker import BaseReranker
 from .retrieval.retriever import Retriever
+from .retrieval.spellcheck import correct_query
 from .rewriter import rewrite_query
 from .store.history_store import HistoryStore
 from .types import Identity, RagResponse, ScoredChunk, StageTiming, new_id
@@ -110,6 +111,13 @@ class RagPipeline:
         rewrite = rewrite_query(effective_query, has_history=bool(history))
         finish(t)
         search_query = rewrite.rewritten_query
+        # Fix misspellings against this tenant's own vocabulary so a typo'd
+        # query term doesn't silently drop out of both indexes.
+        vocab = self.retriever.sparse_index.vocabulary(identity.tenant_id)
+        search_query, corrections = correct_query(search_query, vocab)
+        subqueries = [correct_query(sq, vocab)[0] for sq in rewrite.subqueries]
+        if corrections:
+            logger.info("spelling_corrected trace_id=%s corrections=%s", trace_id, corrections)
 
         # --- Cache check (skips retrieval + generation entirely on a hit) ---
         query_vector = self.encoder.encode([search_query])[0]
@@ -127,7 +135,7 @@ class RagPipeline:
         # concurrently, then merge into one candidate pool before rerank,
         # rather than only ever searching the un-decomposed query.
         t = start("retrieval", True, budget.retrieval_ms)
-        retrieved = await self.retrieve_all(search_query, rewrite.subqueries, identity)
+        retrieved = await self.retrieve_all(search_query, subqueries, identity)
         finish(t)
 
         # --- 4. Reranking (blocking) ---
@@ -202,7 +210,7 @@ class RagPipeline:
         response = RagResponse(
             trace_id=trace_id,
             query=query,
-            rewritten_query=search_query if rewrite.rewritten else None,
+            rewritten_query=search_query if (rewrite.rewritten or corrections) else None,
             answer=answer_text,
             citations=citations,
             retrieved_chunks=reranked,

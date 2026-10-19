@@ -18,9 +18,10 @@ from __future__ import annotations
 import asyncio
 import json
 import statistics
+import tempfile
 from pathlib import Path
 
-from ..bootstrap import build_system, seed_demo_tenants
+from ..bootstrap import System, build_system, seed_demo_tenants
 from ..observability.evaluators import EvaluatorSuite
 from ..types import FailurePoint
 from .gold_set import GOLD_SET, GoldItem
@@ -55,7 +56,19 @@ def _classify_failure(item: GoldItem, retrieved_doc_ids: list[str], relevant_doc
 
 
 async def run() -> dict:
-    system = build_system()
+    # Evaluate against a throwaway index. The default on-disk index persists
+    # between runs, so reusing it would pile up duplicate copies of every
+    # document under fresh random ids and make the filename -> doc_id scoring
+    # below pick stale ids, making results drift run to run.
+    with tempfile.TemporaryDirectory(prefix="enterprise_rag_eval_") as index_dir:
+        system = build_system(index_dir=Path(index_dir))
+        try:
+            return await _evaluate(system)
+        finally:
+            system.history_store.close()  # Windows can't delete an open SQLite file
+
+
+async def _evaluate(system: System) -> dict:
     api_keys = seed_demo_tenants(system)
 
     # doc filename -> doc_id, scoped per tenant, for gold-set scoring

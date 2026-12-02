@@ -94,3 +94,41 @@ async def test_spellcheck_does_not_force_out_of_corpus_words_onto_the_corpus(
 
     assert response.rewritten_query is None
     assert response.citations == []
+
+
+class _ExplodingGenerator:
+    name = "exploding"
+
+    def generate(self, prompt: str) -> str:
+        raise TimeoutError("LLM provider timed out")
+
+    def stream(self, prompt: str):
+        raise TimeoutError("LLM provider timed out")
+
+
+@pytest.mark.asyncio
+async def test_llm_failure_degrades_to_extractive_answer_instead_of_erroring(
+    seeded_system: tuple[System, dict[str, str]],
+):
+    from enterprise_rag.generation import TemplateGenerator
+
+    system, api_keys = seeded_system
+    identity = system.authenticator.authenticate(api_keys["acme"])
+    system.pipeline.generator = _ExplodingGenerator()
+    system.pipeline.fallback_generator = TemplateGenerator()
+
+    response = await system.pipeline.answer("How many days of PTO do employees get?", identity, use_cache=False)
+
+    assert response.degraded is True
+    assert "20 days" in response.answer  # still grounded in the retrieved context
+    assert response.citations
+
+
+@pytest.mark.asyncio
+async def test_llm_failure_without_a_fallback_still_raises(seeded_system: tuple[System, dict[str, str]]):
+    system, api_keys = seeded_system
+    identity = system.authenticator.authenticate(api_keys["acme"])
+    system.pipeline.generator = _ExplodingGenerator()
+    system.pipeline.fallback_generator = None
+    with pytest.raises(TimeoutError):
+        await system.pipeline.answer("How many days of PTO do employees get?", identity, use_cache=False)

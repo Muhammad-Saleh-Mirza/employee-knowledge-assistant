@@ -1,0 +1,8 @@
+-r requirements.txt
+
+# Local neural models: the sentence-transformers encoder and the cross-encoder reranker.
+# Pulls in torch and downloads model weights from huggingface.co on first use.
+# Smaller CPU-only torch wheels (no CUDA, ~200 MB instead of GBs):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# Developed and tested against sentence-transformers 6.3.
+sentence-transformers>=3.0,<7.0

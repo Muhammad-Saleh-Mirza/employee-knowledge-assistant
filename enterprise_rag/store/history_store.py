@@ -54,18 +54,26 @@ class HistoryStore:
             for r in reversed(rows)
         ]
 
-    def erase_user(self, user_id: str) -> int:
-        """GDPR Article 17 (right to erasure) support for the history table."""
-        cur = self._conn.execute("DELETE FROM turns WHERE user_id = ?", (user_id,))
+    def erase_user(self, user_id: str, tenant_id: str | None = None) -> int:
+        """GDPR Article 17 (right to erasure) support for the history table.
+
+        With `tenant_id`, only that tenant's rows are touched, so an admin of one
+        tenant can never delete a same-named user's history in another tenant."""
+        if tenant_id is None:
+            cur = self._conn.execute("DELETE FROM turns WHERE user_id = ?", (user_id,))
+        else:
+            cur = self._conn.execute("DELETE FROM turns WHERE user_id = ? AND tenant_id = ?", (user_id, tenant_id))
         self._conn.commit()
         return cur.rowcount
 
-    def export_user(self, user_id: str) -> list[dict[str, Any]]:
+    def export_user(self, user_id: str, tenant_id: str | None = None) -> list[dict[str, Any]]:
         """GDPR Article 20 (data portability) support."""
-        rows = self._conn.execute(
-            "SELECT trace_id, query, answer, metadata, created_at FROM turns WHERE user_id = ?",
-            (user_id,),
-        ).fetchall()
+        sql = "SELECT trace_id, query, answer, metadata, created_at FROM turns WHERE user_id = ?"
+        params: tuple = (user_id,)
+        if tenant_id is not None:
+            sql += " AND tenant_id = ?"
+            params = (user_id, tenant_id)
+        rows = self._conn.execute(sql, params).fetchall()
         return [
             {"trace_id": r[0], "query": r[1], "answer": r[2], "metadata": json.loads(r[3]), "created_at": r[4]}
             for r in rows

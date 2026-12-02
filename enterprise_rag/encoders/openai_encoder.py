@@ -17,6 +17,7 @@ from .base import BaseEncoder
 
 class OpenAIEncoder(BaseEncoder):
     name = "openai"
+    stateless = True
 
     def __init__(self, model: str = "text-embedding-3-large", dimensions: int = 256):
         if not SETTINGS.openai_api_key:

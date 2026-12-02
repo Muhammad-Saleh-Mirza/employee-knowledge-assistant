@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Callable
+from typing import Callable, Iterable
 
 from rank_bm25 import BM25Okapi
 
+from ..store.base import BaseSparseIndex
 from ..types import Chunk
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -16,7 +17,7 @@ def tokenize(text: str) -> list[str]:
     return _TOKEN_RE.findall(text.lower())
 
 
-class SparseIndex:
+class SparseIndex(BaseSparseIndex):
     def __init__(self) -> None:
         self._chunks: list[Chunk] = []
         self._bm25: BM25Okapi | None = None
@@ -46,7 +47,13 @@ class SparseIndex:
         self.build([c for c in self._chunks if c.doc_id != doc_id])
 
     def search(
-        self, query: str, top_k: int = 20, metadata_filter: Callable[[Chunk], bool] | None = None
+        self,
+        query: str,
+        top_k: int = 20,
+        metadata_filter: Callable[[Chunk], bool] | None = None,
+        *,
+        tenant_id: str | None = None,
+        categories: Iterable[str] | None = None,
     ) -> list[tuple[Chunk, float]]:
         if self._bm25 is None or not self._chunks:
             return []
@@ -56,6 +63,11 @@ class SparseIndex:
             key=lambda pair: pair[1],
             reverse=True,
         )
+        if tenant_id is not None:
+            ranked = [pair for pair in ranked if pair[0].tenant_id == tenant_id]
+        if categories:
+            wanted = set(categories)
+            ranked = [pair for pair in ranked if pair[0].metadata.get("category") in wanted]
         if metadata_filter is not None:
             ranked = [pair for pair in ranked if metadata_filter(pair[0])]
         return ranked[:top_k]

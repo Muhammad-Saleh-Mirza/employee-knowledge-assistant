@@ -18,7 +18,11 @@ class OpenAIGenerator(BaseGenerator):
             raise RuntimeError("OPENAI_API_KEY is not set.")
         from openai import OpenAI
 
-        self._client = OpenAI(api_key=SETTINGS.openai_api_key)
+        self._client = OpenAI(
+            api_key=SETTINGS.openai_api_key,
+            timeout=SETTINGS.llm_timeout_seconds,
+            max_retries=SETTINGS.llm_max_retries,
+        )
         self.model = model or SETTINGS.openai_model
         self.max_tokens = max_tokens
 

@@ -125,3 +125,6 @@ class RagResponse:
     guardrail_blocked: bool = False
     block_reasons: list[str] = field(default_factory=list)
     total_latency_ms: float = 0.0
+    abstained: bool = False  # grounding gate found nothing relevant, so no answer was generated
+    cached: bool = False  # served from the semantic cache
+    degraded: bool = False  # the LLM call failed; answer came from the extractive fallback

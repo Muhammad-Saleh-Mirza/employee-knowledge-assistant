@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 
-import numpy as np
 
 from ..config import SETTINGS
 from ..encoders.base import BaseEncoder
@@ -27,20 +26,20 @@ from ..types import Chunk, Identity, ScoredChunk
 from .autocut import autocut
 from .hybrid import fuse
 from .mmr import mmr_select
-from .sparse_index import SparseIndex
-from ..store.vector_store import VectorStore
+from ..store.base import BaseSparseIndex, BaseVectorStore
 
 
 class Retriever:
-    def __init__(self, encoder: BaseEncoder, vector_store: VectorStore, sparse_index: SparseIndex):
+    def __init__(self, encoder: BaseEncoder, vector_store: BaseVectorStore, sparse_index: BaseSparseIndex):
         self.encoder = encoder
         self.vector_store = vector_store
         self.sparse_index = sparse_index
-        self._chunk_vectors: dict[str, np.ndarray] = {}  # populated by IngestionPipeline for MMR
 
     def register_vectors(self, chunk_ids: list[str], vectors) -> None:
-        for cid, vec in zip(chunk_ids, vectors):
-            self._chunk_vectors[cid] = vec
+        """Deprecated no-op kept for API compatibility: MMR now reads vectors
+        from the vector store itself (`get_vectors`), so retrieval is correct
+        after a restart and across processes - an in-memory side map was not."""
+        return None
 
     async def retrieve(
         self,
@@ -59,21 +58,29 @@ class Retriever:
                 return False
             return True
 
-        query_vector = self.encoder.encode([query])[0]
+        query_vector = self.encoder.encode_query([query])[0]
 
+        # `tenant_id` / `categories` are passed as structured arguments so SQL-backed
+        # stores can filter in the WHERE clause; `tenant_filter` stays as a second,
+        # defence-in-depth check applied to whatever comes back.
         dense_task = asyncio.to_thread(
-            self.vector_store.search, query_vector, cfg.top_k_dense, tenant_filter
+            self.vector_store.search, query_vector, cfg.top_k_dense, tenant_filter,
+            tenant_id=identity.tenant_id, categories=category_filter,
         )
         sparse_task = asyncio.to_thread(
-            self.sparse_index.search, query, cfg.top_k_sparse, tenant_filter
+            self.sparse_index.search, query, cfg.top_k_sparse, tenant_filter,
+            tenant_id=identity.tenant_id, categories=category_filter,
         )
         dense_results, sparse_results = await asyncio.gather(dense_task, sparse_task)
 
         fused = fuse(dense_results, sparse_results, alpha=cfg.fusion_alpha)
 
         if use_mmr and fused:
+            vectors = await asyncio.to_thread(
+                self.vector_store.get_vectors, [sc.chunk.chunk_id for sc in fused]
+            )
             fused = mmr_select(
-                fused, self._chunk_vectors, k=min(len(fused), cfg.max_context_chunks * 2), lambda_mult=cfg.mmr_lambda
+                fused, vectors, k=min(len(fused), cfg.max_context_chunks * 2), lambda_mult=cfg.mmr_lambda
             )
         if use_autocut and fused:
             fused = autocut(fused, jumps=cfg.autocut_jumps)

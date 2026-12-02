@@ -34,6 +34,9 @@ class QueryResponse(BaseModel):
     guardrail_blocked: bool
     block_reasons: list[str]
     total_latency_ms: float
+    abstained: bool = False
+    cached: bool = False
+    degraded: bool = False
     stage_timings: list[StageTimingOut]
 
 

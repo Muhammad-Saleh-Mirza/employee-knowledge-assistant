@@ -25,11 +25,12 @@ from __future__ import annotations
 import pickle
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 import numpy as np
 
 from ..types import Chunk
+from .base import BaseVectorStore
 
 
 @dataclass
@@ -38,7 +39,7 @@ class _Entry:
     vector: np.ndarray
 
 
-class VectorStore:
+class VectorStore(BaseVectorStore):
     def __init__(self) -> None:
         self._entries: dict[str, _Entry] = {}
 
@@ -62,15 +63,29 @@ class VectorStore:
     def __len__(self) -> int:
         return len(self._entries)
 
+    def get_vectors(self, chunk_ids: list[str]) -> dict[str, np.ndarray]:
+        return {cid: self._entries[cid].vector for cid in chunk_ids if cid in self._entries}
+
+    def count_for_tenant(self, tenant_id: str) -> int:
+        return sum(1 for e in self._entries.values() if e.chunk.tenant_id == tenant_id)
+
     def search(
         self,
         query_vector: np.ndarray,
         top_k: int = 20,
         metadata_filter: Callable[[Chunk], bool] | None = None,
+        *,
+        tenant_id: str | None = None,
+        categories: Iterable[str] | None = None,
     ) -> list[tuple[Chunk, float]]:
         if not self._entries:
             return []
         candidates = list(self._entries.values())
+        if tenant_id is not None:
+            candidates = [e for e in candidates if e.chunk.tenant_id == tenant_id]
+        if categories:
+            wanted = set(categories)
+            candidates = [e for e in candidates if e.chunk.metadata.get("category") in wanted]
         if metadata_filter is not None:
             candidates = [e for e in candidates if metadata_filter(e.chunk)]
         if not candidates:

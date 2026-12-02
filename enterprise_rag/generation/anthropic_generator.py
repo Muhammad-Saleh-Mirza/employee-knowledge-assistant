@@ -24,7 +24,13 @@ class AnthropicGenerator(BaseGenerator):
             raise RuntimeError("ANTHROPIC_API_KEY is not set.")
         import anthropic
 
-        self._client = anthropic.Anthropic(api_key=SETTINGS.anthropic_api_key)
+        # Explicit timeout + bounded retries: the SDK default is a 10-minute timeout, which would
+        # pin a worker thread (and the user's request) for far longer than any latency budget.
+        self._client = anthropic.Anthropic(
+            api_key=SETTINGS.anthropic_api_key,
+            timeout=SETTINGS.llm_timeout_seconds,
+            max_retries=SETTINGS.llm_max_retries,
+        )
         self.model = model or SETTINGS.anthropic_model
         self.max_tokens = max_tokens
 

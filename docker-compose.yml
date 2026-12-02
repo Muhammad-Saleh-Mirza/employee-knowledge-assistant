@@ -1,3 +1,18 @@
+# Two ways to run this project:
+#
+#   docker compose up --build
+#       The zero-dependency demo: in-memory index, TF-IDF encoder, extractive generator.
+#       API on http://localhost:8000
+#
+#   docker compose --profile pgvector up --build
+#       The production-shaped stack: Postgres + pgvector (HNSW) for storage and
+#       full-text search, sentence-transformers embeddings, cross-encoder reranking.
+#       API on http://localhost:8001, Postgres on localhost:5433.
+#       The first start downloads model weights (cached in the `hf-cache` volume).
+#
+# Set RAG_ENV=production to switch off the demo conveniences (demo keys, demo data),
+# then create keys and load documents with `python -m enterprise_rag.admin ...`.
+
 services:
   employee-knowledge-assistant:
     build: .
@@ -12,5 +27,55 @@ services:
     volumes:
       - rag-index:/app/.index
 
+  db:
+    profiles: ["pgvector"]
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rag}
+      POSTGRES_DB: rag
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api-pgvector:
+    profiles: ["pgvector"]
+    build:
+      context: .
+      args:
+        INSTALL_ML: "1"
+    ports:
+      - "8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - RAG_VECTOR_BACKEND=pgvector
+      - DATABASE_URL=postgresql://rag:${POSTGRES_PASSWORD:-rag}@db:5432/rag
+      - RAG_ENCODER_BACKEND=sentence-transformers
+      - RAG_RERANKER_BACKEND=cross-encoder
+      - RAG_GENERATOR_BACKEND=${RAG_GENERATOR_BACKEND:-template}
+      - RAG_ENV=${RAG_ENV:-development}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    volumes:
+      - rag-index-pg:/app/.index
+      - hf-cache:/home/rag/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/ready', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 120s
+      retries: 5
+
 volumes:
   rag-index:
+  rag-index-pg:
+  pg-data:
+  hf-cache:

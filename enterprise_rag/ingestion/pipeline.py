@@ -12,9 +12,8 @@ from dataclasses import dataclass
 from ..compliance import ComplianceManager
 from ..encoders.base import BaseEncoder
 from ..retrieval.retriever import Retriever
-from ..retrieval.sparse_index import SparseIndex
+from ..store.base import BaseSparseIndex, BaseVectorStore
 from ..store.object_store import DocumentObjectStore
-from ..store.vector_store import VectorStore
 from ..types import Chunk, Document
 from .chunking import paragraph_chunk
 
@@ -29,8 +28,8 @@ class IngestionPipeline:
     def __init__(
         self,
         encoder: BaseEncoder,
-        vector_store: VectorStore,
-        sparse_index: SparseIndex,
+        vector_store: BaseVectorStore,
+        sparse_index: BaseSparseIndex,
         object_store: DocumentObjectStore,
         retriever: Retriever | None = None,
         compliance: ComplianceManager | None = None,
@@ -50,7 +49,7 @@ class IngestionPipeline:
             chunks = paragraph_chunk(doc)
             all_chunks.extend(chunks)
             if self.compliance is not None and owner_user_id:
-                self.compliance.record_ownership(owner_user_id, doc.doc_id)
+                self.compliance.record_ownership(owner_user_id, doc.doc_id, doc.tenant_id)
 
         if not all_chunks:
             return IngestionReport(documents_ingested=len(documents), chunks_created=0)
@@ -65,7 +64,7 @@ class IngestionPipeline:
             self.encoder.fit(embedding_texts)
             self._encoder_fitted = True
 
-        vectors = self.encoder.encode(embedding_texts)
+        vectors = self.encoder.encode_documents(embedding_texts)
         self.vector_store.upsert(all_chunks, vectors)
         self.sparse_index.add(all_chunks)
 

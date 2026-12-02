@@ -55,17 +55,19 @@ def _classify_failure(item: GoldItem, retrieved_doc_ids: list[str], relevant_doc
     return FailurePoint.NONE
 
 
-async def run() -> dict:
+async def run(**system_kwargs) -> dict:
+    """`system_kwargs` go straight to `build_system` (encoder_backend, reranker_backend,
+    vector_backend, database_url), so any configuration can be scored on the gold set."""
     # Evaluate against a throwaway index. The default on-disk index persists
     # between runs, so reusing it would pile up duplicate copies of every
     # document under fresh random ids and make the filename -> doc_id scoring
     # below pick stale ids, making results drift run to run.
     with tempfile.TemporaryDirectory(prefix="enterprise_rag_eval_") as index_dir:
-        system = build_system(index_dir=Path(index_dir))
+        system = build_system(index_dir=Path(index_dir), **system_kwargs)
         try:
             return await _evaluate(system)
         finally:
-            system.history_store.close()  # Windows can't delete an open SQLite file
+            system.close()  # also releases the SQLite file (Windows can't delete it while open)
 
 
 async def _evaluate(system: System) -> dict:
@@ -201,11 +203,79 @@ def _write_reports(result: dict) -> None:
     (REPORT_DIR / "eval_report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def main() -> None:
-    result = asyncio.run(run())
-    _write_reports(result)
-    print(json.dumps(result["summary"], indent=2))
-    print(f"\nFull report written to {REPORT_DIR / 'eval_report.md'}")
+def _wipe_rag_tables(database_url: str) -> None:
+    import psycopg
+
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        conn.execute("DROP TABLE IF EXISTS rag_chunks, rag_doc_owners, rag_api_keys")
+
+
+def _parse_matrix(spec: str) -> list[tuple[str, str]]:
+    """"tfidf:lexical,sentence-transformers:cross-encoder" -> [(encoder, reranker), ...]"""
+    pairs = []
+    for item in spec.split(","):
+        encoder, _, reranker = item.strip().partition(":")
+        pairs.append((encoder, reranker or "lexical"))
+    return pairs
+
+
+def _comparison_table(rows: list[dict]) -> str:
+    lines = [
+        "# Configuration comparison",
+        "",
+        "| Encoder | Reranker | Vector store | hit@1 | mrr@10 | ndcg@5 | answer acc. | avg latency (ms) |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        ret, gen = r["summary"]["retrieval"], r["summary"]["generation"]
+        lines.append(
+            f"| {r['encoder']} | {r['reranker']} | {r['vector']} | {ret['hit@1']} | {ret['mrr@10']} | "
+            f"{ret['ndcg@5']} | {gen['answer_accuracy']} | {gen['avg_latency_ms']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Score the pipeline on the gold set.")
+    parser.add_argument("--encoder", help="tfidf | sentence-transformers | openai (default: from env)")
+    parser.add_argument("--reranker", help="lexical | cross-encoder (default: from env)")
+    parser.add_argument("--vector", choices=["memory", "pgvector"], help="vector backend (default: from env)")
+    parser.add_argument("--database-url", help="Postgres URL for --vector pgvector")
+    parser.add_argument("--wipe-database", action="store_true",
+                        help="DROP the rag_* tables first (needed for repeatable pgvector runs; destructive!)")
+    parser.add_argument("--matrix", help='compare several configs, e.g. "tfidf:lexical,sentence-transformers:cross-encoder"')
+    args = parser.parse_args(argv)
+
+    vector = args.vector or "memory"
+    if vector == "pgvector":
+        if not args.database_url:
+            parser.error("--vector pgvector needs --database-url")
+        if not args.wipe_database:
+            parser.error("pgvector evaluation needs --wipe-database: it recreates the rag_* tables so scores "
+                         "are repeatable. Point it at a throwaway database, never at production data.")
+
+    configs = _parse_matrix(args.matrix) if args.matrix else [(args.encoder, args.reranker)]
+    rows = []
+    for encoder, reranker in configs:
+        kwargs = {k: v for k, v in {"encoder_backend": encoder, "reranker_backend": reranker}.items() if v}
+        if vector == "pgvector":
+            _wipe_rag_tables(args.database_url)
+            kwargs.update(vector_backend="pgvector", database_url=args.database_url)
+        result = asyncio.run(run(**kwargs))
+        rows.append({"encoder": encoder or "default", "reranker": reranker or "default", "vector": vector, **result})
+
+    if len(rows) == 1:
+        _write_reports(rows[0])
+        print(json.dumps(rows[0]["summary"], indent=2))
+        print(f"\nFull report written to {REPORT_DIR / 'eval_report.md'}")
+    else:
+        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        table = _comparison_table(rows)
+        (REPORT_DIR / "comparison.md").write_text(table, encoding="utf-8")
+        print(table)
+        print(f"Written to {REPORT_DIR / 'comparison.md'}")
 
 
 if __name__ == "__main__":

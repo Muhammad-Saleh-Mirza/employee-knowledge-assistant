@@ -19,6 +19,7 @@ section's argument through into code:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 
 from .cache import SemanticCache
@@ -51,6 +52,7 @@ class RagPipeline:
         history_store: HistoryStore | None = None,
         cache: SemanticCache | None = None,
         evaluator_suite: EvaluatorSuite | None = None,
+        fallback_generator: BaseGenerator | None = None,
     ):
         self.encoder = encoder
         self.retriever = retriever
@@ -61,11 +63,15 @@ class RagPipeline:
         self.history_store = history_store
         self.cache = cache
         self.evaluator_suite = evaluator_suite or EvaluatorSuite()
+        # Used only when the primary generator raises (LLM outage, timeout, rate limit):
+        # a cheap extractive answer from the same retrieved context beats a 500.
+        self.fallback_generator = fallback_generator
 
     async def answer(self, query: str, identity: Identity, use_cache: bool = True) -> RagResponse:
         trace_id = new_id("trace")
         timings: list[StageTiming] = []
         budget = SETTINGS.latency
+        degraded = False
 
         def start(name: str, blocking: bool, budget_ms: int | None) -> StageTiming:
             import time
@@ -113,19 +119,19 @@ class RagPipeline:
         search_query = rewrite.rewritten_query
         # Fix misspellings against this tenant's own vocabulary so a typo'd
         # query term doesn't silently drop out of both indexes.
-        vocab = self.retriever.sparse_index.vocabulary(identity.tenant_id)
+        vocab = await asyncio.to_thread(self.retriever.sparse_index.vocabulary, identity.tenant_id)
         search_query, corrections = correct_query(search_query, vocab)
         subqueries = [correct_query(sq, vocab)[0] for sq in rewrite.subqueries]
         if corrections:
             logger.info("spelling_corrected trace_id=%s corrections=%s", trace_id, corrections)
 
         # --- Cache check (skips retrieval + generation entirely on a hit) ---
-        query_vector = self.encoder.encode([search_query])[0]
+        query_vector = (await asyncio.to_thread(self.encoder.encode_query, [search_query]))[0]
         if use_cache and self.cache is not None:
             cached = self.cache.get(search_query, query_vector, namespace=identity.tenant_id)
             if cached is not None:
-                cached.trace_id = trace_id  # new trace id, same cached content
-                return cached
+                # Copy rather than mutate: the cache hands out one shared object.
+                return dataclasses.replace(cached, trace_id=trace_id, cached=True)
 
         # --- 3. Retrieval: dense + sparse fan out concurrently (blocking) ---
         # Decomposed subqueries (from the rewriter's `_decompose`, e.g. a
@@ -141,7 +147,13 @@ class RagPipeline:
         # --- 4. Reranking (blocking) ---
         t = start("reranking", True, budget.reranking_ms)
         top_n = SETTINGS.retrieval.max_context_chunks
-        reranked = self.reranker.rerank(search_query, retrieved, top_n=top_n) if retrieved else []
+        # Rerankers (esp. cross-encoders) are CPU/GPU-bound and synchronous: run them in a
+        # worker thread so one slow request cannot stall the event loop for everyone.
+        reranked = (
+            await asyncio.to_thread(self.reranker.rerank, search_query, retrieved, top_n)
+            if retrieved
+            else []
+        )
         finish(t)
 
         # --- 4b. Grounding gate: abstain rather than answer off weak context ---
@@ -177,7 +189,14 @@ class RagPipeline:
             context_blocks = [sc.chunk.parent_window or sc.chunk.text for sc in relevant_reranked]
             prompt = build_prompt(search_query, context_blocks)
             t = start("generation", True, budget.generation_ttft_ms)
-            answer_text = self.generator.generate(prompt)
+            try:
+                answer_text = await asyncio.to_thread(self.generator.generate, prompt)
+            except Exception:  # noqa: BLE001 - any provider failure should degrade, not 500
+                logger.exception("generation_failed trace_id=%s generator=%s", trace_id, self.generator.name)
+                if self.fallback_generator is None:
+                    raise
+                degraded = True
+                answer_text = await asyncio.to_thread(self.fallback_generator.generate, prompt)
             finish(t)
             reranked = relevant_reranked
 
@@ -216,6 +235,8 @@ class RagPipeline:
             retrieved_chunks=reranked,
             stage_timings=timings,
             total_latency_ms=sum(x.duration_ms for x in timings),
+            abstained=not relevant_reranked,
+            degraded=degraded,
         )
 
         if self.history_store is not None:

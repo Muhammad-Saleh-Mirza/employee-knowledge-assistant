@@ -1,6 +1,6 @@
 [project]
 name = "employee-knowledge-assistant"
-version = "1.0.0"
+version = "1.1.0"
 description = "Reference implementation of an enterprise RAG architecture: auth, guardrails, hybrid retrieval, reranking, generation, observability and compliance."
 requires-python = ">=3.11"
 readme = "README.md"
